@@ -91,9 +91,11 @@ def fmt_pct(frac):
     return "<0.1%" if pct < 0.1 else f"{pct:.1f}%"
 
 
-def usage_bar(frac, width):
+def usage_bar(frac, width, S):
+    # box-drawing characters: they render at a consistent width in Windows Terminal too
     filled = min(width, round(frac * width))
-    return "█" * filled + "░" * (width - filled)
+    col = "32" if frac < 0.5 else "33" if frac < 0.85 else "31"
+    return S("━" * filled, col) + S("─" * (width - filled), "90")
 
 # ---------------------------------------------------------------- descriptors
 
@@ -352,7 +354,7 @@ def render(controllers, args, out):
                 for v in domains.values():
                     frac = v["used_frac_of_budget"]
                     col = "32" if frac < 0.5 else "33" if frac < 0.85 else "31"
-                    out.write(f"    {S(usage_bar(frac, 20), col)} {S(fmt_pct(frac).rjust(6), col)}  "
+                    out.write(f"    {usage_bar(frac, 20, S)} {S(fmt_pct(frac).rjust(6), col)}  "
                               f"{v['label']}: {fmt_rate(v['used_Bps'])} reserved of "
                               f"{fmt_rate(v['budget_Bps'])} periodic budget "
                               f"({int(PERIODIC_LIMIT[v['speed']] * 100)}% of "

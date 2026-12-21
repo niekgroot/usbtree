@@ -1,51 +1,102 @@
 # usbtree
 
-CLI for macOS and Windows that draws the USB topology as a tree and shows:
+A command-line tool for **macOS and Windows** that shows how your USB devices are connected, at what speed, and how much bus bandwidth each one has reserved.
 
-- for each device: the link speed, address and location
-- the **periodic bandwidth each device reserves** (interrupt and isochronous endpoints of the active configuration and alternate settings)
-- per **bandwidth domain** (each root port, plus each high-speed hub's transaction translator), the share of the periodic budget in use
-- on Windows, ports where a device failed to enumerate, for example with **"not enough bandwidth"**
+![usbtree on Windows](windows/screenshot.png)
 
-| Platform | Run | Needs |
-|---|---|---|
-| macOS | `macos/usbtree` | Python 3, Xcode command line tools (the small `usbdump.c` IOKit helper is compiled automatically on first run) |
-| Windows | `windows\usbtree.cmd` or `py windows\usbtree.py` | Python 3.8+ only. `usbtree.py` is a single self-contained file you can copy anywhere. No admin rights needed. |
+## Why this exists
+
+usbtree was created to understand **how devices connect to their host, what path each one takes, and where the bandwidth and throughput limits are.**
+
+A device that looks plugged straight into a laptop often isn't. Docks, monitors and cable hubs contain several hubs of their own. Every hop along the way limits the device:
+
+- **The path.** Each device sits at the end of a chain: host controller → root port → one or more hubs → device. In the screenshot, the Brio 300 webcam goes through three hubs, starting at the dock's, before it reaches the host (`loc 1-1.3.4.1`). Device Manager and System Information show a flat list or a hard-to-follow tree; usbtree draws the whole path.
+- **The USB 2 and USB 3 paths are separate.** A USB 3 hub or dock is really two hubs: one on the USB 3 side and one on the USB 2 *companion* side. A device that only speaks USB 2 (webcams, audio, HID, serial adapters) takes the 480 Mb/s path, even when the dock's cable is 5 or 10 Gb/s. In the screenshot, the dock's Ethernet and the WD drive use the USB 3 path. The cameras, audio and serial adapter all share the USB 2 path on the same physical port.
+- **Shared links.** Everything below a root port shares that port's link. In the screenshot, ten devices share one 480 Mb/s path, and the webcam alone reserves about half of the bandwidth those devices are allowed to reserve.
+- **Reserved bandwidth.** Webcams, audio interfaces, capture devices and HID devices reserve a fixed share of the bus up front: USB's interrupt and isochronous transfers. On a high-speed link only 80 % of the bus can be reserved this way. Once it's used up, the next device fails to start, with errors like "not enough bandwidth", a camera that won't open, or audio that drops out. It doesn't matter how much raw capacity seems to be free.
+- **Transaction translators.** Full- and low-speed devices behind a USB 2 hub (keyboards, mice, USB audio, many dock audio chips) share one 12 Mb/s budget per transaction translator (TT), not the hub's 480 Mb/s.
+
+usbtree puts all of this in one view, so you can see why a setup is struggling and which device to move to another port.
+
+It's useful when a webcam, audio interface or capture device won't start, drops out, or reports "not enough bandwidth".
+
+## What it shows
+
+- **The tree:** every controller, hub and device, with the port it's plugged into.
+- **For each device:** vendor/product ID, negotiated speed (Low 1.5 Mb/s up to Super+ 10 Gb/s), address and location.
+- **Reserved bandwidth for each device:** how much of the link its interrupt and isochronous endpoints claim. Webcams, audio and capture devices reserve the most. Storage and network adapters use bulk transfers, which reserve nothing; they show as *best-effort*.
+- **Bandwidth domains:** for each controller, a bar for every group of devices that shares one pool of bandwidth, showing how full it is:
+  - each **root port**, and everything plugged in below it
+  - each **transaction translator (TT)** in a USB 2.0 hub. Full- and low-speed devices behind that hub (keyboards, mice, USB audio) share one 12 Mb/s budget per TT, even though the hub runs at 480 Mb/s. A *multi-TT* hub has a TT per port; a *single-TT* hub shares one TT across all ports.
+- **Failed connections (Windows):** ports where a device was refused, for example *NOT ENOUGH BANDWIDTH*, *not enough power* or *over-current*.
+
+USB 3 hubs show up twice, once on a USB 3 port and once on its USB 2 *companion* port. That's how USB 3 works: USB 2 devices plugged into the hub use the USB 2 side.
+
+## Getting started
+
+### Windows
+
+Needs Python 3.8 or newer (`winget install Python.Python.3.12`). No admin rights, drivers or extra packages are needed.
 
 ```
-usbtree            # tree + bandwidth
-usbtree -v         # + interfaces, drivers, per-endpoint reservations
-usbtree -a         # + empty root ports
-usbtree --json     # analysed tree as JSON
-usbtree --raw      # raw collected data (attach this when something looks wrong)
-usbtree --input saved.json   # analyse saved --raw output from any machine
+cd usbtree\windows
+.\usbtree.cmd
 ```
 
-`--raw` output from one machine can be analysed on another machine with `--input`, including across platforms.
+`usbtree.py` is one self-contained file. You can copy it, on its own, onto any PC and run `py usbtree.py`.
 
-## How it works
+### macOS
 
-- **macOS:** `usbdump.c` walks the IOUSB registry plane and reads each device's configuration descriptors through `IOUSBDeviceInterface`, without opening or claiming the device. The active alternate setting of each interface comes from the registry.
-- **Windows:** `ctypes` calls SetupAPI and the USB hub IOCTLs (the same calls USBView uses). Configuration and string descriptors are read through `IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION`. Windows doesn't report the active alternate setting, so it is inferred from the device's open pipes. SuperSpeed is detected with `IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX_V2`, because the older call reports SuperSpeed devices as high speed. Drivers come from the device's devnode and its per-interface `MI_xx` children.
-- **Both:** a shared analysis core works out the reservations the way an xHCI controller does:
-  - LS/FS: `wMaxPacketSize` per frame. Interrupt intervals are rounded down to a power of two.
-  - HS: `wMaxPacketSize × (1 + mult)` every 2^(bInterval-1) × 125 µs.
-  - SS/SS+: `wBytesPerInterval` from the SuperSpeed endpoint companion, or `dwBytesPerInterval` from the SSP isochronous companion.
-- The periodic limits used are 90 % of the frame for FS/LS, 80 % of the microframe for HS, and 90 % for SuperSpeed.
+Needs Python 3 and the Xcode command line tools (`xcode-select --install`). On first run, a small native helper (`usbdump.c`) is compiled automatically. macOS only exposes USB descriptors to native code, so the helper is needed.
+
+```
+cd usbtree/macos
+./usbtree
+```
+
+## Options
+
+| Option | Shows |
+|---|---|
+| *(none)* | tree, speeds, reserved bandwidth and domains |
+| `-v` | also interfaces, drivers and every endpoint with its reservation |
+| `-a` | also empty root ports |
+| `-B` | tree and speeds only, no bandwidth |
+| `--json` | the analysed tree as JSON |
+| `--raw` | the raw collected data, to save or attach to a bug report |
+| `--input FILE` | analyse a saved `--raw` file instead of this machine (works across platforms) |
+| `--color never` | plain output, e.g. for pasting into a ticket |
+
+## Reading the numbers
+
+- **"reserved: 196 Mb/s (40.8% of own link)"**: the device's periodic endpoints claim 196 Mb/s of payload, which is 40.8 % of its own link's capacity.
+- **Domain bars** compare the total reserved in that domain against the *periodic budget*. USB only lets periodic transfers use part of the bus: 80 % at high speed and 90 % at full, low and SuperSpeed. When a bar nears 100 %, the next webcam or audio device on that port or TT will fail to start.
+- Reservations follow the same rules as the USB controller: the endpoint's packet size and burst/multiplier, every service interval, with intervals rounded down to a power of two.
 
 ## Limitations
 
-- Figures are **payload only**. Token, handshake, bit-stuffing and split-transaction overhead are not included, so real bus time is a bit higher.
-- Neither OS exposes the xHCI controller's own bandwidth table, so the numbers are worked out from descriptors, not read back from the controller.
-- Bulk and control transfers reserve nothing, so they are listed as best effort.
-- Neither OS has per-device traffic counters, so actual usage can't be shown.
-- On Windows, SuperSpeedPlus is shown as 10 Gb/s; Gen 2x2 (20 Gb/s) links are not told apart.
-- Reading string and configuration descriptors on Windows briefly wakes selectively suspended devices, as USBView does.
+- Figures are **payload only**. Protocol overhead (tokens, handshakes, bit stuffing, split transactions) is not included, so real bus time is a bit higher.
+- Neither macOS nor Windows exposes the controller's own bandwidth table, so the numbers are worked out from each device's descriptors.
+- **Reserved, not used:** the tool shows what devices have claimed, not live traffic. Neither OS provides per-device traffic counters.
+- On Windows, the active alternate setting of each interface is inferred from the device's open endpoints, and 20 Gb/s (Gen 2x2) links show as 10 Gb/s.
+- Reading descriptors on Windows briefly wakes suspended devices, as USBView does.
+
+## How it works
+
+| | macOS | Windows |
+|---|---|---|
+| Topology | IOKit registry (IOUSB plane) | SetupAPI + USB hub IOCTLs, the same calls USBView uses |
+| Descriptors | `IOUSBDeviceInterface`, without opening or claiming the device | `IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION` |
+| Active alternate settings | `IOUSBHostInterface` registry entries | inferred from open pipes |
+| Language | Python + small C helper | pure Python (`ctypes`) |
+
+Both scripts contain an identical analysis and rendering core, so each platform stays a single folder you can copy on its own.
 
 ## Development
 
-The analysis/rendering core is duplicated between `macos/usbtree` and `windows/usbtree.py`, so each platform stays a single file. Edit both copies together. `tests/check.sh` verifies that they are identical, then runs:
-- both versions against a synthetic fixture
-- the Windows collector against mocked hub IOCTLs
+`tests/check.sh` runs on a Mac without any USB hardware. It checks that:
+- the shared core is identical in both scripts
+- both versions give the same output for a synthetic device tree
+- the Windows collector parses mocked hub IOCTL responses correctly
 
-No USB hardware is needed for any of this.
+Run it after changing either script.
