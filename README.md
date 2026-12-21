@@ -18,6 +18,22 @@ A device that looks plugged straight into a laptop often isn't. Docks, monitors 
 
 usbtree puts all of this in one view, so you can see why a setup is struggling and which device to move to another port.
 
+## Example: two webcams on one port
+
+**Before** (first screenshot, top of this page): a Logitech Brio 300 and a Brio 100 both connect through the dock on laptop port 1. Every device below that port shares one USB 2 path with a periodic budget of 384 Mb/s (80 % of 480 Mb/s).
+
+- The Brio 300 is streaming and reserves **196 Mb/s**, so the port 1 domain is already at **51 %**.
+- The Brio 100 (`loc 1-1.4.2.1`) has only its 8 kb/s status endpoint reserved. Its video stream also needs about 196 Mb/s. Both cameras together would need **392 Mb/s, more than the 384 Mb/s budget**, so only one of them can stream at a time.
+
+**After** (below): the hub chain carrying the Brio 300 is moved from the dock to laptop port 3, a root port of its own.
+
+![After: second webcam on its own root port](windows/screenshot-2.png)
+
+- Port 1 domain: the Brio 100 now streams, **196 Mb/s = 51 %** of budget.
+- Port 3 domain: the Brio 300 streams, **196 Mb/s = 51 %** of budget.
+
+Both cameras still run at the same 480 Mb/s high speed and stay on the same controller (Bus 1). Nothing about the devices changed. What changed is that each root port is a **separate bandwidth domain** with its own 384 Mb/s periodic budget, so the two cameras no longer compete for the same one. The total reserved bandwidth is the same; it is just split across two domains. Moving the camera to another port *on the same dock* would not have helped, because everything on the dock reaches the laptop through port 1.
+
 It's useful when a webcam, audio interface or capture device won't start, drops out, or reports "not enough bandwidth".
 
 ## What it shows
